@@ -2,7 +2,7 @@
 
 A real-time fluid simulation that runs in your browser and reacts to mobile device sensors. Built using the FLIP (Fluid-Implicit-Particle) technique for realistic fluid dynamics.
 
-**[Try it live at fluid.sh4jid.me](https://fluid.sh4jid.me)**
+**[Try it live at lsanwick.github.io/mobile-fluid-sim](https://lsanwick.github.io/mobile-fluid-sim/)**
 
 ## Demo
 
@@ -22,12 +22,6 @@ Since creating this simulation, it has become my go-to digital fidget toy. You c
   - [x] Change color with shake
   - [ ] Control flow with finger
 - [ ] Add viscosity control
-
-## Support
-
-If you enjoy this project, consider buying me a coffee!
-
-[![Buy Me A Coffee](https://img.shields.io/badge/Buy%20Me%20A%20Coffee-ffdd00?style=for-the-badge&logo=buy-me-a-coffee&logoColor=black)](https://buymeacoffee.com/sh4jid)
 
 ## Development
 

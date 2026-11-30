@@ -52,7 +52,7 @@
 		content="An interactive FLIP fluid simulator for phones that responds to orientation and tilt."
 	/>
 	<meta property="og:type" content="website" />
-	<meta property="og:url" content="https://fluid.sh4jid.me" />
+	<meta property="og:url" content="https://lsanwick.github.io/mobile-fluid-sim/" />
 	<meta property="og:image" content="mobile-fluid-sim.png" />
 </svelte:head>
 

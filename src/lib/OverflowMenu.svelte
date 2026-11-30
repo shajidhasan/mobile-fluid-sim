@@ -319,7 +319,7 @@
 
 			<!-- Footer -->
 			<a
-				href="https://github.com/shajidhasan/mobile-fluid-sim"
+				href="https://github.com/lsanwick/mobile-fluid-sim"
 				target="_blank"
 				rel="noopener noreferrer"
 				class="mt-3 flex w-full items-center justify-center gap-2 rounded-xl border border-gray-700 py-2.5 text-xs font-medium text-gray-300 transition-colors hover:border-gray-500 hover:text-white"
