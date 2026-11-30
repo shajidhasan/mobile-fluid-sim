@@ -3,13 +3,12 @@
 	import Smartphone from '@lucide/svelte/icons/smartphone';
 
 	import { onMount, onDestroy } from 'svelte';
-	import { Tween } from 'svelte/motion';
-	import { cubicOut } from 'svelte/easing';
 
 	import { browser } from '$app/environment';
 	import FluidSimulation from '$lib/FluidSimulation.svelte';
 	import OverflowMenu from '$lib/OverflowMenu.svelte';
 	import PopupInfo from '$lib/PopupInfo.svelte';
+	import type { InteractionMode } from '$lib/types';
 
 	const MAX_GRAVITY = 9.81;
 
@@ -74,33 +73,33 @@
 
 	let currentFluidIndex = $state(0);
 
-	let angle: number | undefined = $state(0);
 	let gravity = $state({ x: 0, y: -MAX_GRAVITY });
 	let gravityStrength = $state(MAX_GRAVITY);
-	let fluidColor = new Tween(fluidTypes[0].fluidColor, {
-		duration: 500,
-		easing: cubicOut
-	});
-	let foamColor = new Tween(fluidTypes[0].foamColor, {
-		duration: 500,
-		easing: cubicOut
-	});
+	// Last known device tilt (degrees); gravity is derived from this + strength
+	let tilt = $state({ beta: 0, gamma: 0 });
+	let fluidColor = $state({ ...fluidTypes[0].fluidColor });
+	let foamColor = $state({ ...fluidTypes[0].foamColor });
 	let resolution = $state(70);
-	let colorDiffusionCoeff: number = $state(fluidTypes[0].colorDiffusionCoeff);
-	let foamReturnRate: number = $state(fluidTypes[0].foamReturnRate);
+	let colorDiffusionCoeff = $state(fluidTypes[0].colorDiffusionCoeff);
+	let foamReturnRate = $state(fluidTypes[0].foamReturnRate);
 	let damping = $state(1.0);
 	let overRelaxation = $state(1.7);
 	let showParticles = $state(true);
 	let showGrid = $state(false);
-	let particleSize = $state(0.03);
+	let particleSize = $state(1.0);
+	let mode = $state<InteractionMode>('add');
 
 	let appState: AppState = $state('loading');
 
 	// Shake detection
 	let lastShakeTime = 0;
 	let lastAcceleration = { x: 0, y: 0, z: 0 };
-	let shakeThreshold = 15;
-	let shakeTimeThreshold = 600;
+	const shakeThreshold = 15;
+	const shakeTimeThreshold = 600;
+
+	// Color animation (manual rAF lerp, ~500ms)
+	const COLOR_ANIM_MS = 500;
+	let colorAnimId: number | undefined;
 
 	const requestPermission = async () => {
 		if (!browser) return;
@@ -109,7 +108,6 @@
 			'DeviceOrientationEvent' in window &&
 			typeof (DeviceOrientationEvent as any).requestPermission === 'function'
 		) {
-			// iOS 13+ permission request
 			try {
 				// Start both requests synchronously within the tap: awaiting the first
 				// can consume the user activation and make iOS reject the second.
@@ -156,7 +154,6 @@
 		const y = acceleration.y || 0;
 		const z = acceleration.z || 0;
 
-		// Calculate the magnitude of acceleration change
 		const deltaX = Math.abs(x - lastAcceleration.x);
 		const deltaY = Math.abs(y - lastAcceleration.y);
 		const deltaZ = Math.abs(z - lastAcceleration.z);
@@ -164,42 +161,37 @@
 		const totalDelta = deltaX + deltaY + deltaZ;
 		const currentTime = Date.now();
 
-		// Check if shake threshold is exceeded and enough time has passed
 		if (totalDelta > shakeThreshold && currentTime - lastShakeTime > shakeTimeThreshold) {
 			onShake();
 			lastShakeTime = currentTime;
 		}
 
-		// Update last acceleration values
 		lastAcceleration = { x, y, z };
 	};
 
 	const onOrientationChange = (event: DeviceOrientationEvent) => {
 		if (event.beta !== null && event.gamma !== null) {
-			const beta = event.beta;
-			const gamma = event.gamma;
-
-			const betaRad = beta * (Math.PI / 180);
-			const gammaRad = gamma * (Math.PI / 180);
-
-			const cosBeta = Math.cos(betaRad);
-			const sinBeta = Math.sin(betaRad);
-			const sinGamma = Math.sin(gammaRad);
-
-			const gx = sinGamma * cosBeta;
-			const gy = -sinBeta;
-
-			gravity.x = gravityStrength * Math.max(-1, Math.min(1, gx));
-			gravity.y = gravityStrength * Math.max(-1, Math.min(1, gy));
+			tilt = { beta: event.beta, gamma: event.gamma };
 		}
 	};
 
-	onMount(async () => {
+	// Gravity is derived exclusively from the tilt sensors plus the strength setting
+	$effect(() => {
+		const betaRad = tilt.beta * (Math.PI / 180);
+		const gammaRad = tilt.gamma * (Math.PI / 180);
+
+		const gx = Math.sin(gammaRad) * Math.cos(betaRad);
+		const gy = -Math.sin(betaRad);
+
+		gravity.x = gravityStrength * Math.max(-1, Math.min(1, gx));
+		gravity.y = gravityStrength * Math.max(-1, Math.min(1, gy));
+	});
+
+	onMount(() => {
 		if (!browser) return;
 
 		if (!('DeviceOrientationEvent' in window)) {
-			gravity = { x: 0, y: -gravityStrength };
-			angle = 0;
+			tilt = { beta: 0, gamma: 0 };
 			appState = 'not-supported';
 			return;
 		}
@@ -220,17 +212,41 @@
 			window.removeEventListener('deviceorientation', onOrientationChange);
 			window.removeEventListener('devicemotion', onDeviceMotion);
 		}
+		if (colorAnimId) cancelAnimationFrame(colorAnimId);
 	});
 
 	const onShake = () => {
 		currentFluidIndex = (currentFluidIndex + 1) % fluidTypes.length;
 		const newFluid = fluidTypes[currentFluidIndex];
 
-		// Tween only the colors
-		fluidColor.target = newFluid.fluidColor;
-		foamColor.target = newFluid.foamColor;
+		const startFluid = { ...fluidColor };
+		const startFoam = { ...foamColor };
+		const startTime = performance.now();
 
-		// Update other properties immediately
+		if (colorAnimId) cancelAnimationFrame(colorAnimId);
+
+		const step = (now: number) => {
+			const t = Math.min(1, (now - startTime) / COLOR_ANIM_MS);
+			const eased = 1 - Math.pow(1 - t, 3); // cubicOut
+			fluidColor = {
+				r: startFluid.r + (newFluid.fluidColor.r - startFluid.r) * eased,
+				g: startFluid.g + (newFluid.fluidColor.g - startFluid.g) * eased,
+				b: startFluid.b + (newFluid.fluidColor.b - startFluid.b) * eased
+			};
+			foamColor = {
+				r: startFoam.r + (newFluid.foamColor.r - startFoam.r) * eased,
+				g: startFoam.g + (newFluid.foamColor.g - startFoam.g) * eased,
+				b: startFoam.b + (newFluid.foamColor.b - startFoam.b) * eased
+			};
+			if (t < 1) {
+				colorAnimId = requestAnimationFrame(step);
+			} else {
+				colorAnimId = undefined;
+			}
+		};
+		colorAnimId = requestAnimationFrame(step);
+
+		// Update the other properties immediately
 		colorDiffusionCoeff = newFluid.colorDiffusionCoeff;
 		foamReturnRate = newFluid.foamReturnRate;
 	};
@@ -240,7 +256,7 @@
 	class="relative flex h-screen flex-col items-center justify-center bg-gradient-to-b from-gray-900 via-gray-800 to-gray-950"
 >
 	<OverflowMenu
-		bind:gravity
+		bind:gravityStrength
 		bind:resolution
 		bind:fluidColor
 		bind:foamColor
@@ -251,7 +267,7 @@
 		bind:showParticles
 		bind:showGrid
 		bind:particleSize
-		bind:gravityStrength
+		bind:mode
 	/>
 	{#if appState === 'loading'}
 		<div class="text-center">
@@ -298,21 +314,22 @@
 		</div>
 	{:else}
 		<FluidSimulation
-			{gravity}
+			gravity={gravity}
 			{resolution}
-			fluidColor={fluidColor.current}
-			foamColor={foamColor.current}
+			{fluidColor}
+			{foamColor}
 			{colorDiffusionCoeff}
 			{foamReturnRate}
 			{damping}
 			{overRelaxation}
 			{showParticles}
 			{showGrid}
-			particleSize={particleSize}
+			{particleSize}
+			{mode}
 		/>
 
 		{#if appState === 'ready'}
-			<PopupInfo />
+			<PopupInfo {mode} />
 		{/if}
 	{/if}
 </div>

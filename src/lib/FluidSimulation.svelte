@@ -1,5 +1,5 @@
 <script lang="ts">
-	import { onMount, onDestroy } from 'svelte';
+	import { onMount } from 'svelte';
 
 	import {
 		setupFluidScene,
@@ -9,6 +9,7 @@
 		type RenderConfig
 	} from '$lib/fluid';
 	import type { FlipFluid } from '$lib/fluid';
+	import type { InteractionMode } from '$lib/types';
 
 	let {
 		gravity = { x: 0, y: -9.81 },
@@ -21,12 +22,11 @@
 		overRelaxation = 1.7,
 		showParticles = true,
 		showGrid = false,
-		particleSize = 0.03,
-		onclick
+		particleSize = 1.0,
+		mode = 'add'
 	}: {
 		gravity?: { x: number; y: number };
 		resolution?: number;
-		angle?: number;
 		fluidColor?: { r: number; g: number; b: number };
 		foamColor?: { r: number; g: number; b: number };
 		colorDiffusionCoeff?: number;
@@ -36,11 +36,11 @@
 		showParticles?: boolean;
 		showGrid?: boolean;
 		particleSize?: number;
-		onclick?: () => void;
+		mode?: InteractionMode;
 	} = $props();
 
 	let canvas: HTMLCanvasElement;
-	let fluid: FlipFluid;
+	let fluid: FlipFluid | null = null;
 
 	// WebGL pipeline (CPU simulation + WebGL render)
 	let webglRenderer: FluidRenderer | null = null;
@@ -52,7 +52,7 @@
 	let gpuInitialized = $state(false);
 
 	// Animation
-	let animationId: number;
+	let animationId: number | undefined;
 
 	let simHeight = 3.0;
 	let simWidth = 4.0;
@@ -69,10 +69,10 @@
 	const relWaterHeight = 0.8;
 
 	// Interaction state
+	let pointerDown = false;
+	let holdPosition = { x: 0, y: 0 };
 	let holdTimer: ReturnType<typeof setTimeout> | null = null;
 	let holdInterval: ReturnType<typeof setInterval> | null = null;
-	let isHolding = false;
-	let holdPosition = { x: 0, y: 0 };
 
 	// FPS tracking
 	let frameCount = 0;
@@ -82,6 +82,11 @@
 
 	const TAP_RADIUS = 0.15;
 	const HOLD_THRESHOLD = 300;
+	const HOLD_INTERVAL = 30;
+	const PUSH_RADIUS = 0.55;
+	const PUSH_STRENGTH = 0.14;
+	const GRAB_RADIUS = 0.5;
+	const GRAB_STRENGTH = 0.12;
 
 	// WebGPU availability check
 	let webgpuAvailable = $state(false);
@@ -91,58 +96,6 @@
 			webgpuAvailable = true;
 		}
 	});
-
-	async function initWebGPU() {
-		if (!canvas || !webgpuAvailable) return false;
-
-		try {
-			const adapter = await navigator.gpu.requestAdapter();
-			if (!adapter) {
-				console.warn('WebGPU: No adapter found');
-				return false;
-			}
-
-			gpuDevice = await adapter.requestDevice();
-			gpuDevice.lost.then((info) => console.warn('WebGPU device lost:', info.message));
-			gpuDevice.addEventListener('uncapturederror', (e: Event) =>
-				console.error('WebGPU error:', (e as GPUUncapturedErrorEvent).error.message)
-			);
-
-			// Catch shader/pipeline validation failures so we can fall back to WebGL
-			gpuDevice.pushErrorScope('validation');
-			gpuRenderer = new FluidRendererWebGPU(canvas, gpuDevice);
-			gpuSimulation = new WebGPUSimulation(gpuDevice);
-			gpuSimulation.initialize(fluid);
-			const error = await gpuDevice.popErrorScope();
-			if (error) throw new Error(error.message);
-
-			gpuInitialized = true;
-			console.log('WebGPU pipeline initialized');
-			return true;
-		} catch (err) {
-			console.warn('WebGPU initialization failed, falling back to WebGL:', err);
-			gpuRenderer?.destroy();
-			gpuSimulation?.destroy();
-			gpuDevice?.destroy();
-			gpuRenderer = null;
-			gpuSimulation = null;
-			gpuDevice = null;
-			return false;
-		}
-	}
-
-	function initWebGL() {
-		// A canvas that already handed out a 'webgpu' context can't provide 'webgl',
-		// so swap in a fresh one if the WebGPU attempt got that far.
-		if (canvas.getContext('webgl') === null) {
-			const fresh = canvas.cloneNode() as HTMLCanvasElement;
-			canvas.replaceWith(fresh);
-			canvas = fresh;
-			resizeCanvas();
-		}
-		webglRenderer = new FluidRenderer(canvas);
-		gpuInitialized = false;
-	}
 
 	function resizeCanvas() {
 		if (!canvas) return;
@@ -165,6 +118,117 @@
 		}
 	}
 
+	function initWebGL() {
+		// A canvas that already handed out a 'webgpu' context can't provide 'webgl',
+		// so swap in a fresh one if the WebGPU attempt got that far.
+		if (canvas.getContext('webgl') === null) {
+			const fresh = canvas.cloneNode() as HTMLCanvasElement;
+			canvas.replaceWith(fresh);
+			canvas = fresh;
+			resizeCanvas();
+		}
+		webglRenderer = new FluidRenderer(canvas);
+		gpuInitialized = false;
+	}
+
+	async function initWebGPU() {
+		if (!canvas || !webgpuAvailable) return false;
+
+		try {
+			if (!gpuDevice) {
+				const adapter = await navigator.gpu.requestAdapter();
+				if (!adapter) {
+					console.warn('WebGPU: No adapter found');
+					return false;
+				}
+				gpuDevice = await adapter.requestDevice();
+				gpuDevice.lost.then((info) => console.warn('WebGPU device lost:', info.message));
+				gpuDevice.addEventListener('uncapturederror', (e: Event) =>
+					console.error('WebGPU error:', (e as GPUUncapturedErrorEvent).error.message)
+				);
+			}
+
+			// Catch shader/pipeline validation failures so we can fall back to WebGL
+			gpuDevice.pushErrorScope('validation');
+			gpuRenderer = new FluidRendererWebGPU(canvas, gpuDevice);
+			gpuSimulation = new WebGPUSimulation(gpuDevice);
+			gpuSimulation.initialize(fluid!);
+			const error = await gpuDevice.popErrorScope();
+			if (error) throw new Error(error.message);
+
+			gpuInitialized = true;
+			console.log('WebGPU pipeline initialized');
+			return true;
+		} catch (err) {
+			console.warn('WebGPU initialization failed, falling back to WebGL:', err);
+			gpuRenderer?.destroy();
+			gpuRenderer = null;
+			gpuSimulation?.destroy();
+			gpuSimulation = null;
+			// A device that failed validation can't be trusted; drop it so the
+			// next attempt requests a fresh one.
+			gpuDevice?.destroy();
+			gpuDevice = null;
+			return false;
+		}
+	}
+
+	function baseParticleRadius(): number {
+		return fluid ? 0.3 * fluid.h : 0.012;
+	}
+
+	function applyParticleSize() {
+		if (!fluid) return;
+		fluid.setParticleRadius(baseParticleRadius() * particleSize);
+	}
+
+	function applyCurrentProps() {
+		if (!fluid) return;
+		fluid.setFluidColor(fluidColor);
+		fluid.setFoamColor(foamColor);
+		fluid.setColorDiffusionCoeff(colorDiffusionCoeff);
+		fluid.setFoamReturnRate(foamReturnRate);
+	}
+
+	async function initialize(isReinit: boolean) {
+		if (isReinit) {
+			// Free GPU resources from the previous fluid instance
+			gpuRenderer?.destroy();
+			gpuRenderer = null;
+			gpuSimulation?.destroy();
+			gpuSimulation = null;
+			gpuInitialized = false;
+		}
+
+		resizeCanvas();
+
+		// Initialize fluid simulation
+		fluid = setupFluidScene(
+			simWidth,
+			simHeight,
+			resolution,
+			relWaterWidth,
+			relWaterHeight,
+			fluidColor,
+			foamColor,
+			colorDiffusionCoeff,
+			foamReturnRate
+		);
+
+		// Apply the multiplier before GPU resources are allocated (bucket
+		// buffers are sized from the final pNumCells)
+		applyParticleSize();
+
+		// Try WebGPU first, fall back to WebGL
+		const success = await initWebGPU();
+		if (!success) {
+			initWebGL();
+			console.log('Running with WebGL fallback');
+		}
+
+		applyCurrentProps();
+	}
+
 	function simulateCPU() {
 		if (!fluid) return;
 
@@ -180,16 +244,6 @@
 			separateParticles,
 			damping
 		);
-	}
-
-	function simulatePush() {
-		if (!fluid) return;
-		fluid.pushAt(holdPosition.x, holdPosition.y, 0.3, 2.0);
-	}
-
-	function simulateGrab() {
-		if (!fluid) return;
-		fluid.grabAt(holdPosition.x, holdPosition.y, 0.2);
 	}
 
 	function simulateGPU() {
@@ -225,6 +279,7 @@
 	// Particle edits happen on the CPU copy (kept fresh by the GPU readback)
 	// and are then pushed to the GPU when that pipeline is active.
 	function addParticles(x: number, y: number, radius: number) {
+		if (!fluid) return;
 		const before = fluid.numParticles;
 		fluid.addParticlesAt(x, y, radius);
 		if (gpuSimulation && fluid.numParticles !== before) {
@@ -233,22 +288,32 @@
 	}
 
 	function removeParticles(x: number, y: number, radius: number) {
+		if (!fluid) return;
 		const removed = fluid.removeParticlesNear(x, y, radius);
 		if (gpuSimulation && removed > 0) {
 			gpuSimulation.syncParticles(fluid, 0);
 		}
 	}
 
-	function startHoldAction(add: boolean) {
+	function applyAddOrRemove(adding: boolean) {
 		if (!fluid) return;
-		holdInterval = setInterval(() => {
-			if (!fluid) return;
-			if (add) {
-				addParticles(holdPosition.x, holdPosition.y, TAP_RADIUS * 0.5);
-			} else {
-				removeParticles(holdPosition.x, holdPosition.y, TAP_RADIUS * 0.5);
-			}
-		}, 30);
+		if (adding) {
+			addParticles(holdPosition.x, holdPosition.y, TAP_RADIUS * 0.6);
+		} else {
+			removeParticles(holdPosition.x, holdPosition.y, TAP_RADIUS * 0.7);
+		}
+	}
+
+	function applyPush() {
+		if (!fluid) return;
+		fluid.pushAt(holdPosition.x, holdPosition.y, PUSH_RADIUS, PUSH_STRENGTH);
+		gpuSimulation?.syncParticles(fluid, 0);
+	}
+
+	function applyGrab() {
+		if (!fluid) return;
+		fluid.grabAt(holdPosition.x, holdPosition.y, GRAB_RADIUS, GRAB_STRENGTH);
+		gpuSimulation?.syncParticles(fluid, 0);
 	}
 
 	function stopHoldAction() {
@@ -258,30 +323,38 @@
 		}
 	}
 
+	function clearHoldTimer() {
+		if (holdTimer) {
+			clearTimeout(holdTimer);
+			holdTimer = null;
+		}
+	}
+
 	function handlePointerDown(e: PointerEvent) {
 		if (!fluid) return;
 		e.preventDefault();
-		isHolding = false;
+		try {
+			canvas.setPointerCapture(e.pointerId);
+		} catch {
+			// Pointer capture is a progressive enhancement; ignore failures.
+		}
 
 		const simPos = screenToSim(e.clientX, e.clientY);
 		holdPosition = { x: simPos.x, y: simPos.y };
+		pointerDown = true;
 
-		const hasFluid = fluid.hasParticlesNear(simPos.x, simPos.y, TAP_RADIUS);
-		const adding = !hasFluid;
-
-		holdTimer = setTimeout(() => {
-			isHolding = true;
-			if (adding) {
-				addParticles(simPos.x, simPos.y, TAP_RADIUS * 0.5);
-			} else {
-				removeParticles(simPos.x, simPos.y, TAP_RADIUS * 0.7);
-			}
-			startHoldAction(adding);
-		}, HOLD_THRESHOLD);
+		if (mode === 'add' || mode === 'remove') {
+			const adding = mode === 'add';
+			// Immediate feedback on tap
+			applyAddOrRemove(adding);
+			holdTimer = setTimeout(() => {
+				holdInterval = setInterval(() => applyAddOrRemove(adding), HOLD_INTERVAL);
+			}, HOLD_THRESHOLD);
+		}
 	}
 
 	function handlePointerMove(e: PointerEvent) {
-		if (!fluid || !isHolding) return;
+		if (!fluid || !pointerDown) return;
 		const simPos = screenToSim(e.clientX, e.clientY);
 		holdPosition = { x: simPos.x, y: simPos.y };
 	}
@@ -289,15 +362,14 @@
 	function handlePointerUp(e: PointerEvent) {
 		if (!fluid) return;
 		e.preventDefault();
-
-		stopHoldAction();
-
-		if (holdTimer) {
-			clearTimeout(holdTimer);
-			holdTimer = null;
+		pointerDown = false;
+		try {
+			canvas.releasePointerCapture(e.pointerId);
+		} catch {
+			// Ignore if the capture was never set.
 		}
-
-		isHolding = false;
+		stopHoldAction();
+		clearHoldTimer();
 	}
 
 	function renderCPU() {
@@ -355,6 +427,14 @@
 		}
 
 		try {
+			if (pointerDown && fluid) {
+				if (mode === 'push') {
+					applyPush();
+				} else if (mode === 'grab') {
+					applyGrab();
+				}
+			}
+
 			if (gpuInitialized) {
 				simulateGPU();
 				renderGPU();
@@ -368,86 +448,59 @@
 		animationId = requestAnimationFrame(update);
 	}
 
-	async function onMountInit() {
-		resizeCanvas();
+	let didInit = false;
+	let reinitDebounce: ReturnType<typeof setTimeout> | undefined;
 
-		// Initialize fluid simulation
-		fluid = setupFluidScene(
-			simWidth,
-			simHeight,
-			resolution,
-			relWaterWidth,
-			relWaterHeight,
-			fluidColor,
-			foamColor,
-			colorDiffusionCoeff,
-			foamReturnRate
-		);
-
-		// Try WebGPU first, fall back to WebGL
-		const success = await initWebGPU();
-		if (!success) {
-			initWebGL();
-			console.log('Running with WebGL fallback');
+	function cleanup() {
+		didInit = false;
+		window.removeEventListener('resize', handleResize);
+		if (canvas) {
+			canvas.removeEventListener('pointerdown', handlePointerDown);
+			canvas.removeEventListener('pointermove', handlePointerMove);
+			canvas.removeEventListener('pointerup', handlePointerUp);
+			canvas.removeEventListener('pointercancel', handlePointerUp);
 		}
-
-		// Initial color is already set via constructor, keep setter for consistency
-		if (fluid) {
-			fluid.setFluidColor(fluidColor);
-			fluid.setFoamColor(foamColor);
-			fluid.setColorDiffusionCoeff(colorDiffusionCoeff);
-			fluid.setFoamReturnRate(foamReturnRate);
+		if (animationId) {
+			cancelAnimationFrame(animationId);
+			animationId = undefined;
 		}
+		stopHoldAction();
+		clearHoldTimer();
+		pointerDown = false;
 
-		// Handle window resize
-		const handleResize = () => {
-			resizeCanvas();
-		};
-		window.addEventListener('resize', handleResize);
-
-		// Touch/click interaction handlers
-		document.addEventListener('pointerdown', handlePointerDown, { passive: false });
-		document.addEventListener('pointermove', handlePointerMove);
-		document.addEventListener('pointerup', handlePointerUp, { passive: false });
-		document.addEventListener('pointercancel', handlePointerUp, { passive: false });
-
-		// Start animation loop
-		update();
-
-		return () => {
-			window.removeEventListener('resize', handleResize);
-			if (animationId) {
-				cancelAnimationFrame(animationId);
-			}
-			stopHoldAction();
-			if (holdTimer) {
-				clearTimeout(holdTimer);
-			}
-			document.removeEventListener('pointerdown', handlePointerDown);
-			document.removeEventListener('pointermove', handlePointerMove);
-			document.removeEventListener('pointerup', handlePointerUp);
-			document.removeEventListener('pointercancel', handlePointerUp);
-
-			// Cleanup WebGL
-			webglRenderer = null;
-
-			// Cleanup WebGPU resources
-			if (gpuRenderer) {
-				gpuRenderer.destroy();
-				gpuRenderer = null;
-			}
-			if (gpuSimulation) {
-				gpuSimulation.destroy();
-				gpuSimulation = null;
-			}
-			if (gpuDevice) {
-				gpuDevice.destroy();
-				gpuDevice = null;
-			}
-		};
+		destroyGpu();
+		webglRenderer = null;
+		fluid = null;
 	}
 
-	onMount(onMountInit);
+	function destroyGpu() {
+		gpuRenderer?.destroy();
+		gpuRenderer = null;
+		gpuSimulation?.destroy();
+		gpuSimulation = null;
+		gpuDevice?.destroy();
+		gpuDevice = null;
+		gpuInitialized = false;
+	}
+
+	function handleResize() {
+		resizeCanvas();
+	}
+
+	// Rebuild the simulation (debounced) when resolution or particle size changes;
+	// GPU buffers are sized from the final grid, so a reinit is required.
+	$effect(() => {
+		void resolution;
+		void particleSize;
+		if (!didInit) return;
+		clearTimeout(reinitDebounce);
+		reinitDebounce = setTimeout(() => {
+			if (didInit) {
+				void initialize(true);
+			}
+		}, 400);
+		return () => clearTimeout(reinitDebounce);
+	});
 
 	// Watch for color changes and update fluid
 	$effect(() => {
@@ -475,7 +528,33 @@
 		}
 	});
 
+	// Start the animation loop & listeners once mounted
+	onMount(() => {
+		let mounted = true;
 
+		void (async () => {
+			await initialize(false);
+			if (!mounted) {
+				cleanup();
+				return;
+			}
+
+			didInit = true;
+
+			window.addEventListener('resize', handleResize);
+			canvas.addEventListener('pointerdown', handlePointerDown, { passive: false });
+			canvas.addEventListener('pointermove', handlePointerMove);
+			canvas.addEventListener('pointerup', handlePointerUp, { passive: false });
+			canvas.addEventListener('pointercancel', handlePointerUp, { passive: false });
+
+			update();
+		})();
+
+		return () => {
+			mounted = false;
+			cleanup();
+		};
+	});
 </script>
 
 <div class="relative h-full w-full">

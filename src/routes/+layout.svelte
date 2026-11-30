@@ -10,7 +10,7 @@
 	async function lockLandscape() {
 		if ('orientation' in screen) {
 			try {
-				await (screen.orientation as Orientation).lock('landscape');
+				await (screen.orientation as unknown as { lock: (o: string) => Promise<void> }).lock('landscape');
 			} catch {
 				// Orientation lock requires user gesture or isn't supported;
 				// the app will still work, just without rotation locking.

@@ -11,6 +11,8 @@ function clamp(x: number, min: number, max: number): number {
 
 export class FlipFluid {
     density: number;
+    width: number;
+    height: number;
     fNumX: number;
     fNumY: number;
     h: number;
@@ -46,7 +48,7 @@ export class FlipFluid {
     foamReturnRate: number; // per-second rate towards base color
 
     // Particle grid
-    particleRadius: number;
+    particleRadius: number = 0.0;
     pInvSpacing: number;
     pNumX: number;
     pNumY: number;
@@ -71,6 +73,8 @@ export class FlipFluid {
         foamReturnRate: number = 1.0
     ) {
         this.density = density;
+        this.width = width;
+        this.height = height;
         this.fNumX = Math.floor(width / spacing) + 1;
         this.fNumY = Math.floor(height / spacing) + 1;
         this.h = Math.max(width / this.fNumX, height / this.fNumY);
@@ -740,5 +744,79 @@ export class FlipFluid {
 
     getParticleCount(): number {
         return this.numParticles;
+    }
+
+    /**
+     * Change the particle radius in place. Rebuilds the particle spatial grid
+     * (cell hashing) so collisions, separation and rendering all follow the
+     * new radius.
+     */
+    setParticleRadius(radius: number): void {
+        if (!isFinite(radius) || radius <= 0) return;
+        this.particleRadius = radius;
+        this.pInvSpacing = 1.0 / (2.2 * radius);
+        this.pNumX = Math.floor(this.width * this.pInvSpacing) + 1;
+        this.pNumY = Math.floor(this.height * this.pInvSpacing) + 1;
+        this.pNumCells = this.pNumX * this.pNumY;
+        this.numCellParticles = new Int32Array(this.pNumCells);
+        this.firstCellParticle = new Int32Array(this.pNumCells + 1);
+        if (!this.cellParticleIds || this.cellParticleIds.length < this.maxParticles) {
+            this.cellParticleIds = new Int32Array(this.maxParticles);
+        }
+    }
+
+    /**
+     * Push particles within `radius` away from (x, y). `strength` is the
+     * center impulse (velocity units), scaled by falloff toward the edge.
+     */
+    pushAt(x: number, y: number, radius: number, strength: number): void {
+        const radiusSq = radius * radius;
+        for (let i = 0; i < this.numParticles; i++) {
+            const px = this.particlePos[2 * i];
+            const py = this.particlePos[2 * i + 1];
+            let dx = px - x;
+            let dy = py - y;
+            const d2 = dx * dx + dy * dy;
+            if (d2 > radiusSq) continue;
+            let d = Math.sqrt(d2);
+            if (d < 1e-6) {
+                // Particle exactly on the center: push along +x
+                dx = 1.0;
+                dy = 0.0;
+                d = 1.0;
+            }
+            const falloff = 1.0 - Math.min(1.0, d / radius);
+            const impulse = strength * falloff;
+            const inv = 1.0 / d;
+            this.particleVel[2 * i]     += dx * inv * impulse;
+            this.particleVel[2 * i + 1] += dy * inv * impulse;
+            this.particlePos[2 * i]     += dx * inv * impulse * 0.35;
+            this.particlePos[2 * i + 1] += dy * inv * impulse * 0.35;
+        }
+    }
+
+    /**
+     * Pull particles within `radius` toward (x, y). `strength` is the center
+     * impulse (velocity units), scaled by falloff toward the edge.
+     */
+    grabAt(x: number, y: number, radius: number, strength: number): void {
+        const radiusSq = radius * radius;
+        for (let i = 0; i < this.numParticles; i++) {
+            const px = this.particlePos[2 * i];
+            const py = this.particlePos[2 * i + 1];
+            const dx = px - x;
+            const dy = py - y;
+            const d2 = dx * dx + dy * dy;
+            if (d2 > radiusSq) continue;
+            const d = Math.sqrt(d2);
+            if (d < 1e-6) continue;
+            const falloff = 1.0 - Math.min(1.0, d / radius);
+            const impulse = strength * falloff;
+            const inv = 1.0 / d;
+            this.particleVel[2 * i]     -= dx * inv * impulse;
+            this.particleVel[2 * i + 1] -= dy * inv * impulse;
+            this.particlePos[2 * i]     -= dx * inv * impulse * 0.35;
+            this.particlePos[2 * i + 1] -= dy * inv * impulse * 0.35;
+        }
     }
 }
