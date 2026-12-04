@@ -82,7 +82,7 @@
 	let resolution = $state(70);
 	let colorDiffusionCoeff = $state(fluidTypes[0].colorDiffusionCoeff);
 	let foamReturnRate = $state(fluidTypes[0].foamReturnRate);
-	let damping = $state(1.0);
+	let viscosity = $state(0);
 	let overRelaxation = $state(1.7);
 	let showParticles = $state(true);
 	let showGrid = $state(false);
@@ -262,7 +262,7 @@
 		bind:foamColor
 		bind:colorDiffusionCoeff
 		bind:foamReturnRate
-		bind:damping
+		bind:viscosity
 		bind:overRelaxation
 		bind:showParticles
 		bind:showGrid
@@ -320,7 +320,7 @@
 			{foamColor}
 			{colorDiffusionCoeff}
 			{foamReturnRate}
-			{damping}
+			{viscosity}
 			{overRelaxation}
 			{showParticles}
 			{showGrid}

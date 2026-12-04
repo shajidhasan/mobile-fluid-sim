@@ -18,7 +18,7 @@
 		foamColor = { r: 0.75, g: 0.9, b: 1.0 },
 		colorDiffusionCoeff = 0.0008,
 		foamReturnRate = 0.5,
-		damping = 1.0,
+		viscosity = 0,
 		overRelaxation = 1.7,
 		showParticles = true,
 		showGrid = false,
@@ -31,7 +31,7 @@
 		foamColor?: { r: number; g: number; b: number };
 		colorDiffusionCoeff?: number;
 		foamReturnRate?: number;
-		damping?: number;
+		viscosity?: number;
 		overRelaxation?: number;
 		showParticles?: boolean;
 		showGrid?: boolean;
@@ -63,6 +63,24 @@
 	const numParticleIters = 3;
 	const compensateDrift = true;
 	const separateParticles = true;
+
+	// The viscosity knob [0..1] is converted to a per-step velocity retention
+	// factor. exp(-rate * v * dt) is <= 1 for any v >= 0 (the knob can never
+	// inject energy the way a raw damping multiplier > 1 does), scales with the
+	// timestep so it behaves identically in simulated time, and maps 0 -> water
+	// and 1 -> a thick, slow-flowing fluid (terminal velocity ~ g / rate).
+	const VISCOSITY_RATE = 6;
+	function viscosityDamping(): number {
+		return Math.exp(-viscosity * VISCOSITY_RATE * dt);
+	}
+
+	// The pressure solver's over-relaxation factor is only stable below 2
+	// (SOR theory); at >= 2.2 velocities blow up to NaN within a fraction of a
+	// second. Clamp defensively so no out-of-range value can wreck the sim.
+	const MAX_OVER_RELAXATION = 1.95;
+	function safeOverRelaxation(): number {
+		return Math.min(Math.max(overRelaxation, 1), MAX_OVER_RELAXATION);
+	}
 
 	// Particle count controls
 	const relWaterWidth = 0.6;
@@ -173,15 +191,6 @@
 		}
 	}
 
-	function baseParticleRadius(): number {
-		return fluid ? 0.3 * fluid.h : 0.012;
-	}
-
-	function applyParticleSize() {
-		if (!fluid) return;
-		fluid.setParticleRadius(baseParticleRadius() * particleSize);
-	}
-
 	function applyCurrentProps() {
 		if (!fluid) return;
 		fluid.setFluidColor(fluidColor);
@@ -202,7 +211,9 @@
 
 		resizeCanvas();
 
-		// Initialize fluid simulation
+		// Initialize fluid simulation. The particleSize multiplier is applied
+		// here so the radius (and the particle grid the GPU buckets are sized
+		// from) is final before any GPU resources are allocated.
 		fluid = setupFluidScene(
 			simWidth,
 			simHeight,
@@ -212,12 +223,9 @@
 			fluidColor,
 			foamColor,
 			colorDiffusionCoeff,
-			foamReturnRate
+			foamReturnRate,
+			particleSize
 		);
-
-		// Apply the multiplier before GPU resources are allocated (bucket
-		// buffers are sized from the final pNumCells)
-		applyParticleSize();
 
 		// Try WebGPU first, fall back to WebGL
 		const success = await initWebGPU();
@@ -239,10 +247,10 @@
 			flipRatio,
 			numPressureIters,
 			numParticleIters,
-			overRelaxation,
+			safeOverRelaxation(),
 			compensateDrift,
 			separateParticles,
-			damping
+			viscosityDamping()
 		);
 	}
 
@@ -257,10 +265,10 @@
 			flipRatio,
 			numPressureIters,
 			numParticleIters,
-			overRelaxation,
+			safeOverRelaxation(),
 			compensateDrift,
 			separateParticles,
-			damping,
+			viscosityDamping(),
 			showGrid
 		);
 	}

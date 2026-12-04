@@ -19,7 +19,7 @@
 		foamColor = $bindable({ r: 0.75, g: 0.9, b: 1.0 }),
 		colorDiffusionCoeff = $bindable(0.0008),
 		foamReturnRate = $bindable(0.5),
-		damping = $bindable(1.0),
+		viscosity = $bindable(0),
 		overRelaxation = $bindable(1.7),
 		showParticles = $bindable(true),
 		showGrid = $bindable(false),
@@ -74,7 +74,7 @@
 	function resetSettings() {
 		resolution = 70;
 		gravityStrength = 9.81;
-		damping = 1.0;
+		viscosity = 0;
 		overRelaxation = 1.7;
 		colorDiffusionCoeff = 0.0008;
 		foamReturnRate = 0.5;
@@ -231,10 +231,10 @@
 
 				<div>
 					<div class="mb-1 flex justify-between">
-						<label for="slider-damping" class="text-xs font-medium text-gray-300">Viscosity</label>
-						<span class="text-xs text-gray-400">{damping.toFixed(2)}</span>
+						<label for="slider-viscosity" class="text-xs font-medium text-gray-300">Viscosity</label>
+						<span class="text-xs text-gray-400">{viscosity.toFixed(2)}</span>
 					</div>
-					<input id="slider-damping" type="range" min="0.1" max="2" step="0.01" bind:value={damping} class="h-1.5 w-full cursor-pointer appearance-none rounded-full bg-gray-700 accent-blue-500" />
+					<input id="slider-viscosity" type="range" min="0" max="1" step="0.01" bind:value={viscosity} class="h-1.5 w-full cursor-pointer appearance-none rounded-full bg-gray-700 accent-blue-500" />
 				</div>
 
 				<div>
@@ -242,7 +242,7 @@
 						<label for="slider-particle-size" class="text-xs font-medium text-gray-300">Particle Size</label>
 						<span class="text-xs text-gray-400">×{particleSize.toFixed(2)}</span>
 					</div>
-					<input id="slider-particle-size" type="range" min="0.4" max="2.5" step="0.05" bind:value={particleSize} class="h-1.5 w-full cursor-pointer appearance-none rounded-full bg-gray-700 accent-blue-500" />
+					<input id="slider-particle-size" type="range" min="0.4" max="1.5" step="0.05" bind:value={particleSize} class="h-1.5 w-full cursor-pointer appearance-none rounded-full bg-gray-700 accent-blue-500" />
 				</div>
 
 				<div>
@@ -266,7 +266,7 @@
 						<label for="slider-over-relaxation" class="text-xs font-medium text-gray-300">Over-Relaxation</label>
 						<span class="text-xs text-gray-400">{overRelaxation.toFixed(2)}</span>
 					</div>
-					<input id="slider-over-relaxation" type="range" min="1" max="3" step="0.01" bind:value={overRelaxation} class="h-1.5 w-full cursor-pointer appearance-none rounded-full bg-gray-700 accent-blue-500" />
+					<input id="slider-over-relaxation" type="range" min="1" max="1.95" step="0.01" bind:value={overRelaxation} class="h-1.5 w-full cursor-pointer appearance-none rounded-full bg-gray-700 accent-blue-500" />
 				</div>
 			</div>
 

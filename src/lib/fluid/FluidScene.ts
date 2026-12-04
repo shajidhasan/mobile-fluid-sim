@@ -35,16 +35,23 @@ export function setupFluidScene(
     baseColor?: { r: number; g: number; b: number },
     foamColor?: { r: number; g: number; b: number },
     colorDiffusionCoeff: number = 0.01,
-    foamReturnRate: number = 1.0
+    foamReturnRate: number = 1.0,
+    particleSize = 1.0
 ): FlipFluid {
     const tankHeight = simHeight;
     const tankWidth = simWidth;
     const h = tankHeight / resolution;
     const density = 1000.0;
 
-    // Particle setup
-    const r = 0.3 * h;
-    const dx = 2.0 * r;
+    // Particle setup. The radius scales with the particleSize multiplier, and
+    // for multipliers >= 1 the placement spacing scales with it too, so the
+    // water block keeps a consistent volume (fewer, larger particles fill the
+    // same space) instead of overflowing the tank and compressing forever.
+    // Below 1x the base spacing is kept so fine particles don't multiply the
+    // particle count (and simulation cost) by 1/mult^2.
+    const r = 0.3 * h * particleSize;
+    const layoutR = 0.3 * h * Math.max(1.0, particleSize);
+    const dx = 2.0 * layoutR;
     const dy = Math.sqrt(3.0) / 2.0 * dx;
 
     const numX = Math.floor((relWaterWidth * tankWidth - 2.0 * h - 2.0 * r) / dx);
